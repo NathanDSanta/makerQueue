@@ -5,8 +5,9 @@ import { fileURLToPath } from 'node:url';
 import { items, settings, newId, FILES_DIR, THUMBS_DIR, DATA_DIR } from './store.js';
 import {
   SOURCES, detect, resolve, fetchModelFiles, download, safeName, HttpError,
-  mwMyCollections, mwCollectionDesigns, mwCollectionInfo, parseCollectionUrl,
+  mwMyCollections, mwCollectionDesigns, mwCollectionInfo, parseCollectionUrl, mwProfiles, pickProfile,
 } from './sources.js';
+import { fileStats } from './stats.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const ROOT = path.resolve(__dirname, '..');
@@ -53,7 +54,7 @@ async function cacheThumb(item) {
   }
 }
 
-function storeFile(item, name, buf, origin) {
+function storeFile(item, name, buf, origin, extra = {}) {
   const dir = path.join(FILES_DIR, item.id);
   fs.mkdirSync(dir, { recursive: true });
   let base = safeName(name);
@@ -67,7 +68,7 @@ function storeFile(item, name, buf, origin) {
   }
   const id = newId();
   fs.writeFileSync(path.join(dir, id), buf);
-  const rec = { id, name: base, size: buf.length, origin, addedAt: new Date().toISOString() };
+  const rec = { id, name: base, size: buf.length, origin, addedAt: new Date().toISOString(), stats: fileStats(base, buf), ...extra };
   items.update(item.id, { files: [...(item.files || []), rec] });
   return rec;
 }
@@ -79,9 +80,13 @@ function queueFileFetch(itemId) {
   chain = chain.then(async () => {
     const it = items.get(itemId);
     if (!it) return;
+    if (it.source === 'makerworld' && it.profile?.instanceId && (it.files || []).some((f) => f.instanceId === it.profile.instanceId)) {
+      items.update(itemId, { fileStatus: 'done', fileError: '' });
+      return;
+    }
     try {
       const files = await fetchModelFiles(it);
-      for (const f of files) storeFile(items.get(itemId), f.name, f.buf, 'auto');
+      for (const f of files) storeFile(items.get(itemId), f.name, f.buf, 'auto', f.instanceId ? { instanceId: f.instanceId } : {});
       items.update(itemId, { fileStatus: 'done', fileError: '' });
       console.log(`[files] ${it.title}: ${files.length} file(s)`);
     } catch (e) {
@@ -112,15 +117,22 @@ app.post('/api/items', wrap(async (req, res) => {
 
   // client may pass metadata it already resolved; otherwise look it up now
   const meta = b.title ? { ...d, title: b.title, image: b.image || '', creator: b.creator || '' } : await resolve(b.url);
+  let profile = null;
+  if (d.source === 'makerworld') {
+    try {
+      const profiles = meta.profiles || (await mwProfiles(d.sourceId)).profiles;
+      profile = pickProfile(profiles, b.instanceId || d.profileId);
+    } catch (e) { console.warn(`[profiles] ${d.sourceId}: ${e.message}`); }
+  }
   const status = STATUSES.includes(b.status) ? b.status : 'queue';
   const now = new Date().toISOString();
   const minOrder = Math.min(0, ...items.all().filter((i) => i.status === status).map((i) => i.order ?? 0));
   const item = items.add({
     id: newId(),
-    url: meta.url, source: meta.source, sourceId: meta.sourceId, profileId: meta.profileId || null,
+    url: meta.url, source: meta.source, sourceId: meta.sourceId, profileId: meta.profileId || null, profile,
     title: String(meta.title).slice(0, 200), creator: meta.creator || '', image: meta.image || '', thumb: '',
     status, order: b.position === 'top' ? minOrder - 1 : Date.now(),
-    quantity: Math.max(1, Number(b.quantity) || 1), forWho: b.forWho || '', notes: b.notes || '',
+    quantity: Math.max(1, Number(b.quantity) || 1), forWho: String(b.forWho || '').trim(), notes: b.notes || '',
     files: [], fileStatus: 'idle', fileError: '',
     createdAt: now, updatedAt: now, statusChangedAt: now,
   });
@@ -129,11 +141,24 @@ app.post('/api/items', wrap(async (req, res) => {
   if (b.fetchFiles !== false && ['makerworld', 'printables', 'thingiverse'].includes(item.source)) queueFileFetch(item.id);
 }));
 
-app.patch('/api/items/:id', (req, res) => {
+app.patch('/api/items/:id', wrap(async (req, res) => {
   const it = items.get(req.params.id);
   if (!it) return res.status(404).json({ error: 'Not found' });
   const patch = {};
-  for (const k of ['title', 'notes', 'forWho', 'creator']) if (typeof req.body[k] === 'string') patch[k] = req.body[k].slice(0, 2000);
+  let refetch = false;
+  if (req.body.instanceId && it.source === 'makerworld' && req.body.instanceId !== it.profile?.instanceId) {
+    const { profiles } = await mwProfiles(it.sourceId);
+    const p = profiles.find((x) => x.instanceId === String(req.body.instanceId));
+    if (!p) throw new HttpError(404, 'That print profile no longer exists');
+    patch.profile = p;
+    patch.url = `https://makerworld.com/en/models/${it.sourceId}${p.profileId ? `#profileId-${p.profileId}` : ''}`;
+    // drop files auto-downloaded for another profile; uploads are kept
+    const drop = (it.files || []).filter((f) => f.origin === 'auto' && f.instanceId && f.instanceId !== p.instanceId);
+    for (const f of drop) fs.rmSync(path.join(FILES_DIR, it.id, f.id), { force: true });
+    patch.files = (it.files || []).filter((f) => !drop.includes(f));
+    refetch = !patch.files.some((f) => f.instanceId === p.instanceId);
+  }
+  for (const k of ['title', 'notes', 'forWho', 'creator']) if (typeof req.body[k] === 'string') patch[k] = req.body[k].trim().slice(0, 2000);
   if (req.body.quantity != null) patch.quantity = Math.max(1, Number(req.body.quantity) || 1);
   if (req.body.order != null) patch.order = Number(req.body.order);
   if (req.body.status && req.body.status !== it.status) {
@@ -142,11 +167,33 @@ app.patch('/api/items/:id', (req, res) => {
     patch.statusChangedAt = new Date().toISOString();
     if (req.body.status === 'printed') patch.printedAt = patch.statusChangedAt;
   }
-  res.json(publicItem(items.update(it.id, patch)));
+  items.update(it.id, patch);
+  if (refetch) queueFileFetch(it.id);
+  res.json(publicItem(items.get(it.id)));
+}));
+
+app.get('/api/items/:id/profiles', wrap(async (req, res) => {
+  const it = items.get(req.params.id);
+  if (!it) return res.status(404).json({ error: 'Not found' });
+  if (it.source !== 'makerworld') return res.json({ profiles: [], selected: null });
+  const { profiles } = await mwProfiles(it.sourceId);
+  res.json({ profiles, selected: it.profile?.instanceId || pickProfile(profiles, it.profileId)?.instanceId || null });
+}));
+
+app.get('/api/makerworld/designs/:id/profiles', wrap(async (req, res) => {
+  const { profiles } = await mwProfiles(req.params.id);
+  res.json({ profiles, selected: pickProfile(profiles)?.instanceId || null });
+}));
+
+app.get('/api/people', (req, res) => {
+  const set = new Map();
+  for (const i of items.all()) if (i.forWho) set.set(i.forWho.toLowerCase(), i.forWho);
+  res.json([...set.values()].sort((a, b) => a.localeCompare(b)));
 });
 
 app.post('/api/items/reorder', (req, res) => {
-  const { status, ids } = req.body || {};
+  const { status, ids, movedId, forWho } = req.body || {};
+  if (movedId && typeof forWho === 'string' && items.get(movedId)) items.update(movedId, { forWho: forWho.trim() });
   if (!STATUSES.includes(status) || !Array.isArray(ids)) return res.status(400).json({ error: 'status and ids required' });
   ids.forEach((id, i) => {
     const it = items.get(id);
@@ -255,6 +302,17 @@ app.use((err, req, res, next) => {
   res.status(status).json({ error: err.type === 'entity.too.large' ? 'File is too large' : err.message || 'Something went wrong' });
 });
 app.get('*', (req, res) => res.sendFile(path.join(ROOT, 'public/index.html')));
+
+// add stats to files stored before stats existed
+for (const it of items.all()) {
+  let changed = false;
+  const files = (it.files || []).map((f) => {
+    if (f.stats !== undefined) return f;
+    changed = true;
+    try { return { ...f, stats: fileStats(f.name, fs.readFileSync(path.join(FILES_DIR, it.id, f.id))) }; } catch { return { ...f, stats: null }; }
+  });
+  if (changed) items.update(it.id, { files });
+}
 
 // resume downloads that were interrupted by a restart
 for (const it of items.all()) if (it.fileStatus === 'fetching') queueFileFetch(it.id);

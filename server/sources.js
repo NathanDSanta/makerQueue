@@ -182,6 +182,59 @@ export async function mwDesign(id) {
   return d.design || d;
 }
 
+// MakerWorld sometimes serialises nested objects as JSON strings
+const obj = (v) => {
+  if (typeof v !== 'string') return v;
+  try { return JSON.parse(v); } catch { try { return JSON.parse(v.replace(/'/g, '"').replace(/\bTrue\b/g, 'true').replace(/\bFalse\b/g, 'false').replace(/\bNone\b/g, 'null')); } catch { return null; } }
+};
+const fil = (f) => ({ type: f.type || '', color: f.color || '', usedG: num(f.usedG ?? f.used_g), usedM: num(f.usedM ?? f.used_m) });
+const num = (v) => (v == null || v === '' || isNaN(+v) ? null : +v);
+
+// A print profile ("instance") with the stats MakerWorld shows on the model page
+export function mapProfile(i, design) {
+  const info = obj(i.extention)?.modelInfo || {};
+  const compat = info.compatibility || {};
+  const others = (info.otherCompatibility || []).map((c) => c.devProductName).filter(Boolean);
+  return {
+    instanceId: String(i.id),
+    profileId: i.profileId != null ? String(i.profileId) : null,
+    title: i.title || 'Print profile',
+    isDefault: !!i.isDefault || String(design?.defaultInstanceId) === String(i.id),
+    cover: i.cover || '',
+    prediction: num(i.prediction),
+    weight: num(i.weight),
+    filaments: (obj(i.instanceFilaments) || []).map(fil),
+    printer: compat.devProductName || null,
+    otherPrinters: others,
+    nozzle: num(compat.nozzleDiameter),
+    needAms: !!i.needAms,
+    plates: (info.plates || []).map((p) => ({
+      index: p.index, name: p.name || '', prediction: num(p.prediction), weight: num(p.weight),
+      thumbnail: p.thumbnail?.url || p.top_picture?.url || '', filaments: (p.filaments || []).map(fil),
+    })),
+    fileSize: num(info.f3mf?.size),
+    downloads: num(i.downloadCount),
+    prints: num(i.printCount),
+    rating: i.ratingCount ? Math.round((i.ratingScoreTotal / i.ratingCount) * 10) / 10 : null,
+    ratingCount: num(i.ratingCount),
+    creator: obj(i.instanceCreator)?.name || '',
+  };
+}
+
+export async function mwProfiles(designId) {
+  const des = await mwDesign(designId);
+  const profiles = (des.instances || []).map((i) => mapProfile(i, des));
+  // default first, then most printed
+  profiles.sort((a, b) => (b.isDefault - a.isDefault) || ((b.prints || 0) - (a.prints || 0)));
+  return { design: des, profiles };
+}
+
+// Pick the profile a link points at (#profileId-…), else the default one
+export function pickProfile(profiles, wanted) {
+  return (wanted && profiles.find((p) => p.profileId === String(wanted) || p.instanceId === String(wanted)))
+    || profiles.find((p) => p.isDefault) || profiles[0] || null;
+}
+
 export async function mwMyCollections() {
   if (!settings.makerworldToken() && !process.env.MAKERWORLD_UID) throw new HttpError(401, 'Add your MakerWorld token in Settings to see your collections');
   const uid = await mwMyUid();
@@ -244,7 +297,9 @@ export async function resolve(rawUrl) {
 
   try {
     if (d.source === 'makerworld') {
-      const des = await mwDesign(d.sourceId);
+      const { design: des, profiles } = await mwProfiles(d.sourceId);
+      meta.profiles = profiles;
+      meta.selectedProfile = pickProfile(profiles, d.profileId)?.instanceId || null;
       const m = mapDesign(des);
       Object.assign(meta, { title: m.title, creator: m.creator, image: m.cover, description: decode((des.summary || '').replace(/<[^>]+>/g, ' ')).replace(/\s+/g, ' ').slice(0, 300) });
     } else if (d.source === 'printables') {
@@ -288,16 +343,15 @@ export async function fetchModelFiles(item) {
   const out = [];
   if (item.source === 'makerworld') {
     if (!settings.makerworldToken()) throw new Error('MakerWorld needs your token (Settings) to download files — or upload the file manually');
-    const des = await mwDesign(item.sourceId);
-    const inst = (des.instances || []);
-    const chosen = (item.profileId && inst.find((i) => String(i.profileId) === String(item.profileId) || String(i.id) === String(item.profileId)))
-      || inst.find((i) => i.isDefault) || inst[0];
+    const { design: des, profiles } = await mwProfiles(item.sourceId);
+    const chosen = pickProfile(profiles, item.profile?.instanceId || item.profileId);
     if (!chosen) throw new Error('This MakerWorld model has no print profile to download');
+    chosen.id = chosen.instanceId;
     const r = await mw(`/design-service/instance/${chosen.id}/f3mf?type=download`);
     const url = r.url || r.data?.url || r.downloadUrl || findUrl(r);
     if (!url) throw new Error('MakerWorld did not return a download link (daily download limit or expired token?)');
     const { buf } = await download(url);
-    out.push({ name: safeName(r.name || `${des.title || item.title} - ${chosen.title || 'profile'}`).replace(/(\.3mf)?$/i, '.3mf'), buf });
+    out.push({ name: safeName(`${des.title || item.title} - ${chosen.title || 'profile'}`).replace(/(\.3mf)?$/i, '.3mf'), buf, instanceId: chosen.instanceId });
   } else if (item.source === 'printables') {
     const data = await printablesGql(
       'query F($id: ID!){ print(id:$id){ id stls{ id name fileSize } } }', { id: item.sourceId });

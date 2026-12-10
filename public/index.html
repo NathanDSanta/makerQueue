@@ -65,22 +65,14 @@
           <input id="searchInput" type="search" placeholder="Search queue…" />
         </div>
         <div id="sourceFilter" class="seg"></div>
+        <span class="toolbar-spacer"></span>
+        <div class="seg" id="groupToggle" title="Group the board">
+          <button data-g="none">All together</button>
+          <button data-g="person">By person</button>
+        </div>
       </div>
 
-      <div class="board" id="board">
-        <div class="col" data-status="queue">
-          <div class="col-head"><span class="dot q"></span><h2>In queue</h2><span class="count"></span></div>
-          <div class="col-body"></div>
-        </div>
-        <div class="col" data-status="printing">
-          <div class="col-head"><span class="dot p"></span><h2>Printing</h2><span class="count"></span></div>
-          <div class="col-body"></div>
-        </div>
-        <div class="col" data-status="printed">
-          <div class="col-head"><span class="dot d"></span><h2>Printed</h2><span class="count"></span></div>
-          <div class="col-body"></div>
-        </div>
-      </div>
+      <div id="board"></div>
     </section>
 
     <!-- COLLECTIONS -->
@@ -168,6 +160,8 @@
     </div>
   </div>
 
+  <div class="modal-backdrop" id="modal" hidden><div class="modal" role="dialog" aria-modal="true"></div></div>
+  <datalist id="peopleList"></datalist>
   <div class="toasts" id="toasts"></div>
   <script type="module" src="/app.js"></script>
 </body>

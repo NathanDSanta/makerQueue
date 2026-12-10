@@ -1,0 +1,21 @@
+services:
+    makerqueue:
+        build: .
+        image: makerqueue:latest
+        container_name: makerqueue
+        restart: unless-stopped
+        ports:
+            - "7080:8080" # change the left number to use another port on your host
+        volumes:
+            - ./data:/data # queue, settings, model files and thumbnails live here
+        environment:
+            - TZ=Europe/Madrid
+            # Optional — you can also paste these in the Settings tab instead:
+            # - MAKERWORLD_TOKEN=
+            # - MAKERWORLD_UID=      # only if Collections can't find your user id
+            # - THINGIVERSE_TOKEN=
+            # Optional login prompt (recommended if the port is reachable beyond your LAN / NetBird):
+            # - AUTH_USER=admin
+            # - AUTH_PASS=change-me
+            # Max size of a single model file in MB:
+            # - MAX_FILE_MB=300

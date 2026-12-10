@@ -1,0 +1,15 @@
+{
+  "name": "makerqueue",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Self-hosted 3D print queue for MakerWorld, Printables, Thingiverse, Thangs and Cults3D",
+  "type": "module",
+  "main": "server/index.js",
+  "scripts": { "start": "node server/index.js" },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "express": "^4.21.2",
+    "fflate": "^0.8.2",
+    "three": "^0.170.0"
+  }
+}

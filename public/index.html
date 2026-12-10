@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>MakerQueue</title>
+  <meta name="theme-color" content="#00ae42" />
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="/app.css" />
+  <script>
+    try { const t = localStorage.getItem('mq-theme'); if (t) document.documentElement.dataset.theme = t; } catch {}
+  </script>
+  <script type="importmap">
+    {
+      "imports": {
+        "three": "/vendor/three/build/three.module.js",
+        "three/addons/": "/vendor/three/examples/jsm/",
+        "fflate": "/vendor/fflate/esm/browser.js"
+      }
+    }
+  </script>
+</head>
+<body>
+  <header class="topbar">
+    <a class="brand" href="#queue" aria-label="MakerQueue home">
+      <span class="brand-mark">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 2.5 3.5 7.2v9.6L12 21.5l8.5-4.7V7.2L12 2.5Zm0 2.3 6.1 3.4L12 11.6 5.9 8.2 12 4.8Zm-6.5 5.1 5.5 3.1v6.1l-5.5-3.1V9.9Zm7.5 9.2v-6.1l5.5-3.1v6.1L13 19.1Z" fill="currentColor"/></svg>
+      </span>
+      <span class="brand-name">Maker<b>Queue</b></span>
+    </a>
+    <nav class="tabs" role="tablist">
+      <a href="#queue" data-tab="queue" class="tab">Queue</a>
+      <a href="#collections" data-tab="collections" class="tab">Collections</a>
+      <a href="#settings" data-tab="settings" class="tab">Settings</a>
+    </nav>
+    <button class="icon-btn" id="themeToggle" title="Toggle light / dark" aria-label="Toggle theme">
+      <svg viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9Z" fill="currentColor"/></svg>
+    </button>
+  </header>
+
+  <main>
+    <!-- QUEUE -->
+    <section id="view-queue" class="view">
+      <div class="add-panel">
+        <form id="addForm" class="add-row" autocomplete="off">
+          <div class="input-wrap">
+            <svg class="input-icon" viewBox="0 0 24 24"><path d="M10.6 13.4a1 1 0 0 1 0-1.4l3.5-3.5a3 3 0 1 1 4.2 4.2l-2 2a1 1 0 0 1-1.4-1.4l2-2a1 1 0 1 0-1.4-1.4l-3.5 3.5a1 1 0 0 1-1.4 0Zm2.8-2.8a1 1 0 0 1 0 1.4l-3.5 3.5a3 3 0 1 1-4.2-4.2l2-2a1 1 0 0 1 1.4 1.4l-2 2a1 1 0 1 0 1.4 1.4l3.5-3.5a1 1 0 0 1 1.4 0Z" fill="currentColor"/></svg>
+            <input id="urlInput" type="url" placeholder="Paste a MakerWorld, Printables, Thingiverse, Thangs or Cults3D link…" required />
+          </div>
+          <button class="btn primary" type="submit" id="lookupBtn">Look up</button>
+        </form>
+        <div class="site-chips">
+          <span class="chip" style="--c:#00ae42">MakerWorld</span>
+          <span class="chip" style="--c:#fa6831">Printables</span>
+          <span class="chip" style="--c:#248bfb">Thingiverse</span>
+          <span class="chip" style="--c:#8b5cf6">Thangs</span>
+          <span class="chip" style="--c:#e8475f">Cults3D</span>
+        </div>
+        <div id="preview" class="preview" hidden></div>
+      </div>
+
+      <div class="toolbar">
+        <div class="search">
+          <svg viewBox="0 0 24 24"><path d="M10.5 3a7.5 7.5 0 0 1 5.9 12.1l4.2 4.2a1 1 0 0 1-1.4 1.4l-4.2-4.2A7.5 7.5 0 1 1 10.5 3Zm0 2a5.5 5.5 0 1 0 0 11 5.5 5.5 0 0 0 0-11Z" fill="currentColor"/></svg>
+          <input id="searchInput" type="search" placeholder="Search queue…" />
+        </div>
+        <div id="sourceFilter" class="seg"></div>
+      </div>
+
+      <div class="board" id="board">
+        <div class="col" data-status="queue">
+          <div class="col-head"><span class="dot q"></span><h2>In queue</h2><span class="count"></span></div>
+          <div class="col-body"></div>
+        </div>
+        <div class="col" data-status="printing">
+          <div class="col-head"><span class="dot p"></span><h2>Printing</h2><span class="count"></span></div>
+          <div class="col-body"></div>
+        </div>
+        <div class="col" data-status="printed">
+          <div class="col-head"><span class="dot d"></span><h2>Printed</h2><span class="count"></span></div>
+          <div class="col-body"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- COLLECTIONS -->
+    <section id="view-collections" class="view" hidden>
+      <div class="coll-layout">
+        <aside class="coll-side">
+          <h3>My MakerWorld collections</h3>
+          <div id="myColls" class="coll-list"></div>
+          <h3>Pinned public collections</h3>
+          <div id="savedColls" class="coll-list"></div>
+          <form id="addCollForm" class="mini-form">
+            <input id="collUrl" placeholder="Paste a collection link…" />
+            <button class="btn small" type="submit">Pin</button>
+          </form>
+        </aside>
+        <div class="coll-main" id="collMain"></div>
+      </div>
+    </section>
+
+    <!-- SETTINGS -->
+    <section id="view-settings" class="view" hidden>
+      <div class="settings">
+        <div class="card">
+          <h2>MakerWorld account</h2>
+          <p class="muted">Your MakerWorld token lets MakerQueue list your collections and download the 3MF of models you add. It stays on your server.</p>
+          <label class="field">
+            <span>Token</span>
+            <input id="mwToken" type="password" placeholder="Paste token…" autocomplete="off" />
+          </label>
+          <p class="hint" id="mwTokenState"></p>
+          <details class="howto">
+            <summary>How do I get my token?</summary>
+            <ol>
+              <li>Log in at <b>makerworld.com</b> in your browser.</li>
+              <li>Open developer tools (<kbd>F12</kbd>) → <b>Application</b> (Chrome) or <b>Storage</b> (Firefox) → <b>Cookies</b> → <code>https://makerworld.com</code>.</li>
+              <li>Copy the value of the cookie named <code>token</code> and paste it here.</li>
+            </ol>
+            <p class="muted">Tokens expire after a few months — if collections stop loading, paste a fresh one. You can also set <code>MAKERWORLD_TOKEN</code> in docker-compose instead.</p>
+          </details>
+        </div>
+        <div class="card">
+          <h2>Thingiverse (optional)</h2>
+          <p class="muted">With an app token, files and details from Thingiverse download automatically. Create one at <b>thingiverse.com/developers</b> → Create an App → copy the <i>App Token</i>.</p>
+          <label class="field">
+            <span>App token</span>
+            <input id="tvToken" type="password" placeholder="Paste token…" autocomplete="off" />
+          </label>
+          <p class="hint" id="tvTokenState"></p>
+        </div>
+        <div class="card">
+          <h2>About file downloads</h2>
+          <ul class="plain">
+            <li><b>MakerWorld</b> — 3MF of the chosen print profile (needs token).</li>
+            <li><b>Printables</b> — STL files, automatic.</li>
+            <li><b>Thingiverse</b> — STL/3MF/OBJ (needs app token).</li>
+            <li><b>Thangs, Cults3D</b> — no public download API; drop the file on the item to preview it.</li>
+          </ul>
+        </div>
+        <div class="actions"><button class="btn primary" id="saveSettings">Save settings</button></div>
+      </div>
+    </section>
+  </main>
+
+  <!-- item drawer -->
+  <div class="drawer-backdrop" id="drawerBackdrop" hidden></div>
+  <aside class="drawer" id="drawer" aria-hidden="true"></aside>
+
+  <!-- 3D viewer -->
+  <div class="viewer" id="viewer" hidden>
+    <div class="viewer-top">
+      <div class="viewer-files" id="viewerFiles"></div>
+      <div class="viewer-tools">
+        <button class="btn ghost small" data-v="reset" title="Reset view">Reset</button>
+        <button class="btn ghost small" data-v="wire" title="Wireframe">Wireframe</button>
+        <button class="btn ghost small" data-v="spin" title="Auto-rotate">Spin</button>
+        <span class="swatches" id="swatches"></span>
+        <button class="icon-btn" data-v="close" aria-label="Close viewer">
+          <svg viewBox="0 0 24 24"><path d="M6.7 5.3 12 10.6l5.3-5.3a1 1 0 1 1 1.4 1.4L13.4 12l5.3 5.3a1 1 0 0 1-1.4 1.4L12 13.4l-5.3 5.3a1 1 0 0 1-1.4-1.4l5.3-5.3-5.3-5.3a1 1 0 0 1 1.4-1.4Z" fill="currentColor"/></svg>
+        </button>
+      </div>
+    </div>
+    <div class="viewer-stage" id="viewerStage">
+      <div class="viewer-status" id="viewerStatus"></div>
+      <div class="viewer-info" id="viewerInfo"></div>
+    </div>
+  </div>
+
+  <div class="toasts" id="toasts"></div>
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
